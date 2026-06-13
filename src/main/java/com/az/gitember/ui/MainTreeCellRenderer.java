@@ -29,7 +29,8 @@ public class MainTreeCellRenderer extends DefaultTreeCellRenderer {
         SUBMODULE,
         WORKTREES,
         WORKTREE,
-        WORKTREE_MAIN
+        WORKTREE_MAIN,
+        WORKFLOW
     }
 
     @Override
@@ -70,6 +71,7 @@ public class MainTreeCellRenderer extends DefaultTreeCellRenderer {
             case WORKTREES      -> Util.themeAwareIcon(FontAwesomeSolid.SITEMAP,     14);
             case WORKTREE       -> Util.themeAwareIcon(FontAwesomeSolid.TREE, 14);
             case WORKTREE_MAIN  -> Util.themeAwareIcon(FontAwesomeSolid.HOME,        14);
+            case WORKFLOW       -> Util.themeAwareIcon(FontAwesomeSolid.PROJECT_DIAGRAM, 14);
         };
     }
 

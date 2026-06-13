@@ -37,6 +37,7 @@ public class Project implements Serializable, Comparable<Project>  {
     private String committerName;
     private String committerEmail;
     private boolean indexed;
+    private String workflowType;
 
 
     public Project() {
@@ -141,6 +142,14 @@ public class Project implements Serializable, Comparable<Project>  {
 
     public void setAccessToken(String accessToken) {
         this.accessToken = accessToken;
+    }
+
+    public String getWorkflowType() {
+        return workflowType;
+    }
+
+    public void setWorkflowType(String workflowType) {
+        this.workflowType = workflowType;
     }
 
     @Override

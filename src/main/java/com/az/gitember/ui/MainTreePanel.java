@@ -40,6 +40,7 @@ public class MainTreePanel extends JPanel {
     private DefaultMutableTreeNode pullRequestsNode;  // null when no PRs
     private DefaultMutableTreeNode submodulesNode;    // null when no submodules
     private DefaultMutableTreeNode worktreesNode;     // null when no linked worktrees
+    private DefaultMutableTreeNode workflowNode;
 
     /** Linked (non-main) worktrees — kept in sync so branch labels can show the indicator. */
     private List<WorktreeInfo> linkedWorktrees = List.of();
@@ -133,6 +134,7 @@ public class MainTreePanel extends JPanel {
         Context.addPropertyChangeListener(Context.PROP_PULL_REQUESTS, this::onPullRequestsChanged);
         Context.addPropertyChangeListener(Context.PROP_SUBMODULES,    this::onSubmodulesChanged);
         Context.addPropertyChangeListener(Context.PROP_STATUS_LIST,   this::onStatusListChanged);
+        Context.addPropertyChangeListener(Context.PROP_WORKFLOW_STATE, e -> updateWorkflowNode());
     }
     private void updateStateLabel() {
         if (Context.getGitRepoService() == null) {
@@ -259,6 +261,9 @@ public class MainTreePanel extends JPanel {
         rootNode.add(remoteBranchesNode);
         rootNode.add(tagsNode);
         rootNode.add(stashesNode);
+
+        workflowNode = new DefaultMutableTreeNode(new TreeNodeData("Workflow", NodeType.WORKFLOW));
+        rootNode.add(workflowNode);
 
         treeModel.reload();
     }
@@ -597,5 +602,17 @@ public class MainTreePanel extends JPanel {
         } else {
             treeModel.reload(submodulesNode);
         }
+    }
+
+    private void updateWorkflowNode() {
+        SwingUtilities.invokeLater(() -> {
+            com.az.gitember.service.WorkflowEngineService engine = Context.getWorkflowEngine();
+            if (workflowNode == null) return;
+            String label = engine.hasWorkflow()
+                    ? "Workflow (" + engine.getWorkflowType().getDisplayName() + ")"
+                    : "Workflow";
+            workflowNode.setUserObject(new TreeNodeData(label, NodeType.WORKFLOW));
+            treeModel.nodeChanged(workflowNode);
+        });
     }
 }

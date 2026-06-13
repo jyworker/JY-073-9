@@ -1,6 +1,7 @@
 package com.az.gitember.service;
 
 import com.az.gitember.data.*;
+import com.az.gitember.data.workflow.WorkflowType;
 import org.eclipse.jgit.lib.ProgressMonitor;
 import org.eclipse.jgit.revplot.PlotCommit;
 import org.eclipse.jgit.revplot.PlotCommitList;
@@ -69,6 +70,7 @@ public class Context {
     public static final String PROP_SEARCH_RESULT = "searchResult";
     public static final String PROP_PULL_REQUESTS = "pullRequests";
     public static final String PROP_SUBMODULES    = "submodules";
+    public static final String PROP_WORKFLOW_STATE = "workflowState";
 
     public enum ActiveView { WORKING_COPY, HISTORY }
     private static ActiveView activeView = ActiveView.HISTORY;
@@ -115,6 +117,7 @@ public class Context {
     private static Map<String, Set<String>> searchResult = Collections.emptyMap();
     private static List<PullRequest> pullRequests = Collections.emptyList();
     private static List<Submodule>   submodules   = Collections.emptyList();
+    private static WorkflowEngineService workflowEngine;
 
     public static final Map<String, ScmRevisionInformation> scmRevisionInformationCache =
             new ConcurrentHashMap<>();
@@ -374,6 +377,7 @@ public class Context {
         initProjectWatcher(gitFolder);
         updatePullRequests();
         updateSubmodules();
+        initWorkflowEngine();
     }
 
     public static void init(String gitFolder) throws Exception {
@@ -627,6 +631,43 @@ public class Context {
 
     public static String getProjectFolder() {
         return (repositoryPath != null ? repositoryPath : "").replace(Const.GIT_FOLDER, "");
+    }
+
+    public static WorkflowEngineService getWorkflowEngine() {
+        if (workflowEngine == null) {
+            workflowEngine = new WorkflowEngineService(gitRepoService);
+        }
+        return workflowEngine;
+    }
+
+    public static void initWorkflowEngine() {
+        workflowEngine = new WorkflowEngineService(gitRepoService);
+        Optional<Project> project = getCurrentProject();
+        project.ifPresent(p -> {
+            String wt = p.getWorkflowType();
+            if (wt != null && !wt.isBlank()) {
+                try {
+                    WorkflowType type = WorkflowType.valueOf(wt);
+                    workflowEngine.setWorkflowType(type);
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        });
+        pcs.firePropertyChange(PROP_WORKFLOW_STATE, null, workflowEngine.getCurrentState());
+    }
+
+    public static void persistWorkflowType() {
+        if (workflowEngine == null) return;
+        getCurrentProject().ifPresent(p -> {
+            p.setWorkflowType(workflowEngine.getWorkflowType().name());
+            saveSettings();
+        });
+    }
+
+    public static void fireWorkflowStateChanged() {
+        if (workflowEngine != null) {
+            pcs.firePropertyChange(PROP_WORKFLOW_STATE, null, workflowEngine.getCurrentState());
+        }
     }
 
     public static boolean isWindows() {

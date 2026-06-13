@@ -3,8 +3,11 @@ package com.az.gitember.ui;
 import com.az.gitember.data.Project;
 import com.az.gitember.data.PullRequest;
 import com.az.gitember.data.ScmItem;
+import com.az.gitember.data.workflow.ViolationSeverity;
+import com.az.gitember.data.workflow.WorkflowViolation;
 import com.az.gitember.service.Context;
 import com.az.gitember.service.PullRequestService;
+import com.az.gitember.service.WorkflowEngineService;
 import com.az.gitember.service.avatar.AvatarService;
 
 import javax.swing.*;
@@ -53,6 +56,10 @@ public class PullRequestPanel extends JPanel {
     private final JLabel          statusLabel = new JLabel();
     private final JTextField      searchField = new JTextField(15);
 
+    private final JPanel          workflowValidationPanel = new JPanel(new BorderLayout());
+    private final JLabel          workflowValidationLabel = new JLabel();
+    private final JLabel          workflowValidationDetails = new JLabel();
+
     private PullRequest currentPr;
 
     public PullRequestPanel() {
@@ -68,9 +75,17 @@ public class PullRequestPanel extends JPanel {
             @Override public void changedUpdate(DocumentEvent e) { applyFilter(); }
         });
 
+        workflowValidationPanel.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        workflowValidationLabel.setFont(workflowValidationLabel.getFont().deriveFont(Font.BOLD));
+        workflowValidationDetails.setFont(workflowValidationDetails.getFont().deriveFont(Font.PLAIN, 11f));
+        workflowValidationPanel.add(workflowValidationLabel, BorderLayout.NORTH);
+        workflowValidationPanel.add(workflowValidationDetails, BorderLayout.CENTER);
+        workflowValidationPanel.setVisible(false);
+
         setLayout(new BorderLayout());
-        add(buildHeader(),     BorderLayout.NORTH);
-        add(buildFilesPanel(), BorderLayout.CENTER);
+        add(buildHeader(),                BorderLayout.NORTH);
+        add(workflowValidationPanel,      BorderLayout.CENTER);
+        add(buildFilesPanel(),            BorderLayout.SOUTH);
     }
 
     public JTextField getSearchField() { return searchField; }
@@ -216,6 +231,7 @@ public class PullRequestPanel extends JPanel {
             statusLabel.setText("");
             openUrlBtn.setEnabled(false);
             avatarLabel.setIcon(placeholderIcon("", AVATAR_SIZE));
+            workflowValidationPanel.setVisible(false);
             return;
         }
 
@@ -226,11 +242,80 @@ public class PullRequestPanel extends JPanel {
         openUrlBtn.setEnabled(pr.webUrl() != null && !pr.webUrl().isBlank());
         statusLabel.setText("Loading…");
 
+        validatePullRequest(pr.sourceBranch(), pr.targetBranch());
+
         // Show initials placeholder, then fetch real avatar
         avatarLabel.setIcon(placeholderIcon(pr.author() != null ? pr.author() : "", AVATAR_SIZE));
         fetchAvatarAsync(null, pr.author());
 
         loadChangedFiles(pr);
+    }
+
+    private void validatePullRequest(String sourceBranch, String targetBranch) {
+        WorkflowEngineService engine = Context.getWorkflowEngine();
+        if (!engine.hasWorkflow()) {
+            workflowValidationPanel.setVisible(false);
+            return;
+        }
+
+        java.util.List<WorkflowViolation> violations = engine.validatePullRequest(sourceBranch, targetBranch);
+
+        if (violations.isEmpty()) {
+            workflowValidationLabel.setText("✓ Workflow validation passed");
+            workflowValidationLabel.setForeground(new Color(52, 168, 83));
+            workflowValidationDetails.setText("This pull request follows the " + engine.getWorkflowType().getDisplayName() + " workflow.");
+            workflowValidationDetails.setForeground(new Color(52, 168, 83));
+            workflowValidationPanel.setVisible(true);
+            return;
+        }
+
+        boolean hasErrors = violations.stream().anyMatch(v -> v.getSeverity() == ViolationSeverity.ERROR);
+        boolean hasWarnings = violations.stream().anyMatch(v -> v.getSeverity() == ViolationSeverity.WARNING);
+
+        String label;
+        Color color;
+        if (hasErrors) {
+            label = "✗ Workflow errors detected";
+            color = new Color(234, 67, 53);
+        } else if (hasWarnings) {
+            label = "⚠ Workflow warnings detected";
+            color = new Color(251, 140, 0);
+        } else {
+            label = "ℹ Workflow info";
+            color = new Color(66, 133, 244);
+        }
+
+        workflowValidationLabel.setText(label);
+        workflowValidationLabel.setForeground(color);
+
+        StringBuilder html = new StringBuilder("<html>");
+        for (WorkflowViolation v : violations) {
+            html.append("<b style='color:")
+                .append(colorToHex(v.getSeverity())).append("'>[")
+                .append(v.getSeverity().getDisplayName()).append("]</b> ")
+                .append(escapeHtml(v.getMessage()));
+            if (v.hasSuggestion()) {
+                html.append(" <i style='color:#4285f4'>→ ").append(escapeHtml(v.getSuggestion())).append("</i>");
+            }
+            html.append("<br>");
+        }
+        html.append("</html>");
+
+        workflowValidationDetails.setText(html.toString());
+        workflowValidationPanel.setVisible(true);
+    }
+
+    private String colorToHex(ViolationSeverity severity) {
+        return switch (severity) {
+            case ERROR   -> "#EA4335";
+            case WARNING -> "#FB8C00";
+            case INFO    -> "#4285F4";
+        };
+    }
+
+    private String escapeHtml(String text) {
+        if (text == null) return "";
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     // ---- avatar ----

@@ -50,6 +50,7 @@ public class MainMenuBar extends JMenuBar {
     private final JMenuItem fetchItem;
     private final JMenuItem commitItem;
     private final JMenuItem interactiveRebaseItem;
+    private final JMenuItem workflowItem;
 
     // Working copy menu (enabled only when a repo is open)
     private final JMenu     workingCopyMenu;
@@ -173,6 +174,9 @@ public class MainMenuBar extends JMenuBar {
         interactiveRebaseItem.setToolTipText(
                 "Interactively rebase commits – right-click a commit in the history for the full workflow");
 
+        workflowItem = new JMenuItem("Workflow…", KeyEvent.VK_W);
+        workflowItem.setToolTipText("Select and configure Git workflow template (GitFlow, GitHub Flow, Trunk-Based)");
+
         branchMenu.add(pullItem);
         branchMenu.add(pushItem);
         branchMenu.add(fetchItem);
@@ -180,6 +184,7 @@ public class MainMenuBar extends JMenuBar {
         branchMenu.add(commitItem);
         branchMenu.addSeparator();
         branchMenu.add(interactiveRebaseItem);
+        branchMenu.add(workflowItem);
 
         // ── Working copy (repo-only) ──────────────────────────────────────────
         workingCopyMenu = new JMenu("Working copy");
@@ -329,5 +334,6 @@ public class MainMenuBar extends JMenuBar {
     public void addUpdateSubmodulesListener(ActionListener l)   { updateSubmodulesItem.addActionListener(l); }
     public void addSyncSubmodulesListener(ActionListener l)     { syncSubmodulesItem.addActionListener(l); }
     public void addInteractiveRebaseListener(ActionListener l)   { interactiveRebaseItem.addActionListener(l); }
+    public void addWorkflowListener(ActionListener l)           { workflowItem.addActionListener(l); }
     public void addHelpContentsListener(ActionListener l)       { helpContentsItem.addActionListener(l); }
 }

@@ -1,8 +1,11 @@
 package com.az.gitember.dialog;
 
 import com.az.gitember.data.ScmItem;
+import com.az.gitember.data.workflow.ViolationSeverity;
+import com.az.gitember.data.workflow.WorkflowViolation;
 import com.az.gitember.service.Context;
 import com.az.gitember.service.OllamaManager;
+import com.az.gitember.service.WorkflowEngineService;
 import com.az.gitember.service.detector.DetectorService;
 import com.az.gitember.service.detector.FileType;
 import com.az.gitember.service.detector.Finding;
@@ -47,6 +50,9 @@ public class CommitDialog extends JDialog {
     private final DefaultTableModel findingsModel;
     private final JPanel findingsPanel;
     private final List<Finding> findings = new ArrayList<>();
+    private final List<WorkflowViolation> workflowViolations = new ArrayList<>();
+    private JPanel workflowViolationsPanel;
+    private JLabel workflowViolationsLabel;
 
     // Scan progress UI
     private final JLabel       scanStatusLabel;
@@ -134,6 +140,13 @@ public class CommitDialog extends JDialog {
         findingsPanel.add(findingsScroll, BorderLayout.CENTER);
         findingsPanel.setVisible(false);
 
+        workflowViolationsPanel = new JPanel(new BorderLayout(3, 3));
+        workflowViolationsPanel.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+        workflowViolationsLabel = new JLabel();
+        workflowViolationsLabel.setFont(workflowViolationsLabel.getFont().deriveFont(Font.BOLD));
+        workflowViolationsPanel.add(workflowViolationsLabel, BorderLayout.NORTH);
+        workflowViolationsPanel.setVisible(false);
+
         // Buttons
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         JButton commitBtn = new JButton("Commit");
@@ -147,6 +160,7 @@ public class CommitDialog extends JDialog {
         JPanel southOfMessage = new JPanel(new BorderLayout());
         southOfMessage.add(scanStatusPanel, BorderLayout.NORTH);
         southOfMessage.add(findingsPanel,   BorderLayout.CENTER);
+        southOfMessage.add(workflowViolationsPanel, BorderLayout.SOUTH);
 
         JPanel messagePanel = new JPanel(new BorderLayout(5, 5));
         messagePanel.add(msgLabel,        BorderLayout.NORTH);
@@ -164,6 +178,14 @@ public class CommitDialog extends JDialog {
 
         getRootPane().setDefaultButton(commitBtn);
         Util.bindEscapeToDispose(this);
+
+        messageArea.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { checkWorkflowViolations(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { checkWorkflowViolations(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { checkWorkflowViolations(); }
+        });
+
+        checkWorkflowViolations();
 
         // Run detector after dialog is laid out
         SwingUtilities.invokeLater(this::startDetector);
@@ -322,6 +344,42 @@ public class CommitDialog extends JDialog {
                     "Validation", JOptionPane.WARNING_MESSAGE);
             return;
         }
+
+        WorkflowEngineService engine = Context.getWorkflowEngine();
+        if (engine.hasWorkflow()) {
+            String branch = Context.getWorkingBranch() != null
+                    ? Context.getWorkingBranch().getShortName() : "";
+            List<WorkflowViolation> violations = engine.validateCommit(branch, message);
+            if (!violations.isEmpty()) {
+                boolean hasErrors = violations.stream()
+                        .anyMatch(v -> v.getSeverity() == ViolationSeverity.ERROR);
+                if (hasErrors) {
+                    StringBuilder sb = new StringBuilder("Workflow violations prevent this commit:\n\n");
+                    violations.forEach(v -> sb.append("  [").append(v.getSeverity().getDisplayName())
+                            .append("] ").append(v.getMessage()).append("\n"));
+                    if (vHasSuggestions(violations)) {
+                        sb.append("\nSuggestions:\n");
+                        violations.stream().filter(WorkflowViolation::hasSuggestion)
+                                .forEach(v -> sb.append("  → ").append(v.getSuggestion()).append("\n"));
+                    }
+                    JOptionPane.showMessageDialog(this, sb.toString(),
+                            "Workflow Violation", JOptionPane.ERROR_MESSAGE);
+                    return;
+                }
+                int warnCount = (int) violations.stream()
+                        .filter(v -> v.getSeverity() == ViolationSeverity.WARNING).count();
+                if (warnCount > 0) {
+                    StringBuilder sb = new StringBuilder("Workflow warnings detected:\n\n");
+                    violations.stream().filter(v -> v.getSeverity() == ViolationSeverity.WARNING)
+                            .forEach(v -> sb.append("  ⚠ ").append(v.getMessage()).append("\n"));
+                    sb.append("\nProceed anyway?");
+                    int choice = JOptionPane.showConfirmDialog(this, sb.toString(),
+                            "Workflow Warning", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+                    if (choice != JOptionPane.YES_OPTION) return;
+                }
+            }
+        }
+
         try {
             var project = Context.getCurrentProject().orElse(null);
             String authorName     = StringUtils.trimToNull(project.getUserCommitName());
@@ -332,6 +390,7 @@ public class CommitDialog extends JDialog {
             Context.updateStatus(null);
             Context.updateBranches();
             Context.updateWorkingBranch();
+            Context.fireWorkflowStateChanged();
             dispose();
         } catch (Exception e) {
             log.warning("Commit failed: " + e.getMessage());
@@ -339,6 +398,89 @@ public class CommitDialog extends JDialog {
                     "Commit failed: " + e.getMessage(),
                     "Error", JOptionPane.ERROR_MESSAGE);
         }
+    }
+
+    private boolean vHasSuggestions(List<WorkflowViolation> violations) {
+        return violations.stream().anyMatch(WorkflowViolation::hasSuggestion);
+    }
+
+    private void checkWorkflowViolations() {
+        WorkflowEngineService engine = Context.getWorkflowEngine();
+        if (!engine.hasWorkflow()) {
+            workflowViolationsPanel.setVisible(false);
+            return;
+        }
+
+        String branch = Context.getWorkingBranch() != null
+                ? Context.getWorkingBranch().getShortName() : "";
+        String message = messageArea.getText().trim();
+        List<WorkflowViolation> violations = engine.validateCommit(branch, message);
+
+        workflowViolations.clear();
+        workflowViolations.addAll(violations);
+
+        if (violations.isEmpty()) {
+            workflowViolationsPanel.setVisible(false);
+            return;
+        }
+
+        boolean hasErrors = violations.stream()
+                .anyMatch(v -> v.getSeverity() == ViolationSeverity.ERROR);
+        boolean hasWarnings = violations.stream()
+                .anyMatch(v -> v.getSeverity() == ViolationSeverity.WARNING);
+
+        String label;
+        Color color;
+        if (hasErrors) {
+            label = "✗ Workflow Errors (" + violations.stream()
+                    .filter(v -> v.getSeverity() == ViolationSeverity.ERROR).count() + "):";
+            color = new Color(234, 67, 53);
+        } else if (hasWarnings) {
+            label = "⚠ Workflow Warnings (" + violations.stream()
+                    .filter(v -> v.getSeverity() == ViolationSeverity.WARNING).count() + "):";
+            color = new Color(251, 140, 0);
+        } else {
+            label = "ℹ Workflow Info:";
+            color = new Color(66, 133, 244);
+        }
+        workflowViolationsLabel.setText(label);
+        workflowViolationsLabel.setForeground(color);
+
+        StringBuilder html = new StringBuilder("<html>");
+        for (WorkflowViolation v : violations) {
+            html.append("<b style='color:")
+                .append(colorToHex(v.getSeverity())).append("'>[")
+                .append(v.getSeverity().getDisplayName()).append("]</b> ")
+                .append(escapeHtml(v.getMessage()));
+            if (v.hasSuggestion()) {
+                html.append(" <i style='color:#4285f4'>→ ").append(escapeHtml(v.getSuggestion())).append("</i>");
+            }
+            html.append("<br>");
+        }
+        html.append("</html>");
+
+        JLabel detailsLabel = new JLabel(html.toString());
+        detailsLabel.setFont(detailsLabel.getFont().deriveFont(Font.PLAIN, 11f));
+
+        workflowViolationsPanel.removeAll();
+        workflowViolationsPanel.add(workflowViolationsLabel, BorderLayout.NORTH);
+        workflowViolationsPanel.add(detailsLabel, BorderLayout.CENTER);
+        workflowViolationsPanel.setVisible(true);
+        workflowViolationsPanel.revalidate();
+        workflowViolationsPanel.repaint();
+    }
+
+    private String colorToHex(ViolationSeverity severity) {
+        return switch (severity) {
+            case ERROR   -> "#EA4335";
+            case WARNING -> "#FB8C00";
+            case INFO    -> "#4285F4";
+        };
+    }
+
+    private String escapeHtml(String text) {
+        if (text == null) return "";
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private void openFinding(int row) {

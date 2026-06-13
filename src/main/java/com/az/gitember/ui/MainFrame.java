@@ -1,6 +1,8 @@
 package com.az.gitember.ui;
 
 import com.az.gitember.data.*;
+import com.az.gitember.data.workflow.WorkflowState;
+import com.az.gitember.data.workflow.WorkflowType;
 import com.az.gitember.dialog.CloneDialog;
 import com.az.gitember.dialog.CommitDialog;
 import com.az.gitember.dialog.CredentialsDialog;
@@ -9,9 +11,11 @@ import com.az.gitember.dialog.InteractiveContinueAbortDialog;
 import com.az.gitember.dialog.LfsManageDialog;
 import com.az.gitember.dialog.SettingsDialog;
 import com.az.gitember.dialog.StatDialog;
+import com.az.gitember.dialog.WorkflowSelectorDialog;
 import com.az.gitember.handler.*;
 import com.az.gitember.handler.LfsFetchHandler;
 import com.az.gitember.service.Context;
+import com.az.gitember.service.WorkflowEngineService;
 import com.az.gitember.ui.MainTreeCellRenderer.TreeNodeData;
 import org.eclipse.jgit.lib.RepositoryState;
 import com.az.gitember.ui.misc.MainToolBar;
@@ -53,6 +57,7 @@ public class MainFrame extends JFrame {
     private CommitDetailPanel stashDetailPanel;
     private PullRequestPanel pullRequestPanel;
     private SubmodulePanel submodulePanel;
+    private WorkflowStatePanel workflowStatePanel;
 
     public MainFrame() {
         Context.setMainFrame(this);
@@ -156,6 +161,12 @@ public class MainFrame extends JFrame {
         Context.addPropertyChangeListener(Context.PROP_NAVIGATE_TO_WORKING_COPY,
                 e -> showWorkingCopy());
 
+        Context.addPropertyChangeListener(Context.PROP_WORKFLOW_STATE, e -> {
+            if (workflowStatePanel != null) {
+                workflowStatePanel.refresh();
+            }
+        });
+
         // Tree selection listener
         treePanel.getTree().addTreeSelectionListener(this::onTreeSelection);
 
@@ -180,6 +191,7 @@ public class MainFrame extends JFrame {
         stashDetailPanel = new CommitDetailPanel();
         pullRequestPanel = new PullRequestPanel();
         submodulePanel = new SubmodulePanel(statusBar);
+        workflowStatePanel = new WorkflowStatePanel(Context.getWorkflowEngine());
 
         Context.addPropertyChangeListener(Context.PROP_SUBMODULES,
                 e -> submodulePanel.setSubmodules(Context.getSubmodules()));
@@ -280,6 +292,9 @@ public class MainFrame extends JFrame {
 
         // Settings
         menuBar.addSettingsListener(e -> new SettingsDialog(this).setVisible(true));
+
+        // Workflow
+        menuBar.addWorkflowListener(e -> showWorkflowDialog());
 
         // Recent project handlers
         menuBar.setRecentProjectHandler(this::openProject);
@@ -404,6 +419,18 @@ public class MainFrame extends JFrame {
     private void showCommitDialog() {
         CommitDialog dialog = new CommitDialog(this);
         dialog.setVisible(true);
+    }
+
+    private void showWorkflowDialog() {
+        WorkflowEngineService engine = Context.getWorkflowEngine();
+        WorkflowSelectorDialog dialog = new WorkflowSelectorDialog(this, engine);
+        dialog.setVisible(true);
+        if (dialog.isConfirmed()) {
+            Context.persistWorkflowType();
+            Context.fireWorkflowStateChanged();
+            workflowStatePanel.refresh();
+            statusBar.setStatus("Workflow set to " + engine.getWorkflowType().getDisplayName());
+        }
     }
 
     private boolean isResolvableRepoState() {
@@ -610,7 +637,35 @@ public class MainFrame extends JFrame {
             toolBar.setBranchName(name);
             toolBar.updateSyncCounts(branch);
             updateTitle();
+            Context.fireWorkflowStateChanged();
+            checkWorkflowViolationsOnBranchSwitch(branch);
         });
+    }
+
+    private void checkWorkflowViolationsOnBranchSwitch(ScmBranch branch) {
+        if (branch == null) return;
+        WorkflowEngineService engine = Context.getWorkflowEngine();
+        if (!engine.hasWorkflow()) return;
+
+        String branchName = branch.getShortName();
+        if (!engine.allowsDirectCommits(branchName) && !engine.requiresPullRequest(branchName)) {
+            return;
+        }
+
+        java.util.List<com.az.gitember.data.workflow.WorkflowViolation> violations =
+                engine.validateCommit(branchName, "");
+        boolean hasDirectCommitWarning = violations.stream()
+                .anyMatch(v -> "direct-commit-not-allowed".equals(v.getRuleName()));
+
+        if (hasDirectCommitWarning) {
+            com.az.gitember.data.workflow.WorkflowViolation warning = violations.stream()
+                    .filter(v -> "direct-commit-not-allowed".equals(v.getRuleName()))
+                    .findFirst().orElse(null);
+            if (warning != null) {
+                statusBar.setStatus("⚠ Workflow: " + warning.getMessage()
+                        + (warning.hasSuggestion() ? " → " + warning.getSuggestion() : ""));
+            }
+        }
     }
 
     private void onRepoPathChanged(PropertyChangeEvent evt) {
@@ -732,6 +787,10 @@ public class MainFrame extends JFrame {
                 case SUBMODULES, SUBMODULE -> {
                     contentPanel.setContent(submodulePanel);
                     submodulePanel.setSubmodules(Context.getSubmodules());
+                }
+                case WORKFLOW -> {
+                    contentPanel.setContent(workflowStatePanel);
+                    workflowStatePanel.refresh();
                 }
                 case WORKTREE -> { /* handled via context menu */ }
                 default -> contentPanel.setContent(null);
